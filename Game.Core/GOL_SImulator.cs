@@ -1,4 +1,7 @@
-﻿namespace Game.Core;
+﻿using System.Diagnostics.CodeAnalysis;
+using System.Text;
+
+namespace Game.Core;
 
 
 
@@ -15,18 +18,41 @@ public struct BoardState {
 		ArgumentNullException.ThrowIfNull(activeCells);
 		ActiveCells = [..activeCells];	
 	}
+
+	public override readonly bool Equals([NotNullWhen(true)] object? obj) {
+		return obj is BoardState other && ActiveCells.SetEquals(other.ActiveCells);
+	}
+
+	public static bool operator ==(BoardState left, BoardState right) {
+		return left.Equals(right);
+	}
+
+	public static bool operator !=(BoardState left, BoardState right) {
+		return !(left == right);
+	}
+
+	public override int GetHashCode() {
+		var hash = new HashCode();
+		foreach (var cell in ActiveCells.OrderBy(c => c.x).ThenBy(c => c.y)) 
+		{
+			hash.Add(cell);
+		}
+		return hash.ToHashCode();
+	}
+
+	public override string ToString() {
+		var sb = new StringBuilder();
+		foreach (var (x, y) in ActiveCells) {
+			sb.Append($"  ({x}, {y})");
+		}
+		return sb.ToString();
+	}
 }
 
 
 
 public class GOL_Simulator
 {
-	public int DoSomething(int a, int b) {
-		return a + b;
-	}
-
-
-
 	public static BoardState Simulate(long steps, BoardState initialState) {
 		HashSet<Coordinate> state = initialState.ActiveCells; 
 		
@@ -36,7 +62,6 @@ public class GOL_Simulator
 
 		return new BoardState(state);
 	}
-
 
 
 	static HashSet<Coordinate> SimulateOneStep(HashSet<Coordinate> currState) {
@@ -64,6 +89,8 @@ public class GOL_Simulator
 				> 3 => false,
 			};
 
+			// Console.WriteLine($"cell: {c}, live neighbour: {liveNeigbourCount}, isNextAlive: {isNextAlive}");
+
 			// Asign to next gen
 			if (isNextAlive) nextActiveCells.Add(c);
 		}
@@ -75,7 +102,7 @@ public class GOL_Simulator
 		}
 
 		// return copy
-		return [.. nextActiveCells];
+		return nextActiveCells;
 	}
 
 
@@ -87,8 +114,8 @@ public class GOL_Simulator
 	) {
 		var count = 0;
 
-		for (int dx = -1; dx < 1; dx++) {
-			for (int dy = -1; dy < 1; dy++) {
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dy = -1; dy <= 1; dy++) {
 				// skip current cell
 				if (dx == 0 && dy == 00) continue;
 
