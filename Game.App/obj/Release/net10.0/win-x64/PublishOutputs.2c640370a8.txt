@@ -1,3 +1,0 @@
-E:\__WORK\PastedogLab\dotnetcli-conway-game-of-life\publish\Game.App.pdb
-E:\__WORK\PastedogLab\dotnetcli-conway-game-of-life\publish\Game.Core.pdb
-E:\__WORK\PastedogLab\dotnetcli-conway-game-of-life\publish\Game.App.exe
