@@ -1,0 +1,11 @@
+E:\__WORK\PastedogLab\dotnetcli-conway-game-of-life\Game.Core\bin\Release\net10.0\Game.Core.deps.json
+E:\__WORK\PastedogLab\dotnetcli-conway-game-of-life\Game.Core\bin\Release\net10.0\Game.Core.dll
+E:\__WORK\PastedogLab\dotnetcli-conway-game-of-life\Game.Core\bin\Release\net10.0\Game.Core.pdb
+E:\__WORK\PastedogLab\dotnetcli-conway-game-of-life\Game.Core\obj\Release\net10.0\Game.Core.GeneratedMSBuildEditorConfig.editorconfig
+E:\__WORK\PastedogLab\dotnetcli-conway-game-of-life\Game.Core\obj\Release\net10.0\Game.Core.AssemblyInfoInputs.cache
+E:\__WORK\PastedogLab\dotnetcli-conway-game-of-life\Game.Core\obj\Release\net10.0\Game.Core.AssemblyInfo.cs
+E:\__WORK\PastedogLab\dotnetcli-conway-game-of-life\Game.Core\obj\Release\net10.0\Game.Core.csproj.CoreCompileInputs.cache
+E:\__WORK\PastedogLab\dotnetcli-conway-game-of-life\Game.Core\obj\Release\net10.0\Game.Core.dll
+E:\__WORK\PastedogLab\dotnetcli-conway-game-of-life\Game.Core\obj\Release\net10.0\refint\Game.Core.dll
+E:\__WORK\PastedogLab\dotnetcli-conway-game-of-life\Game.Core\obj\Release\net10.0\Game.Core.pdb
+E:\__WORK\PastedogLab\dotnetcli-conway-game-of-life\Game.Core\obj\Release\net10.0\ref\Game.Core.dll

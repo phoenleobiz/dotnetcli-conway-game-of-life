@@ -1,0 +1,1 @@
+global using Coordinate = (long x, long y);
