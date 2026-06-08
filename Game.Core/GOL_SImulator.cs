@@ -117,8 +117,11 @@ public struct BoardState {
 		}
 		return sb.ToString();
 	}
+	
+	public readonly HashSet<Coordinate> ToMergedChunks() {
+		return [..RealChunks.Values.SelectMany(cells => cells)];
+	}
 }
-
 
 
 public class GOL_Simulator

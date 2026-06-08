@@ -32,20 +32,12 @@ internal class GOLCommand: Command<GOLCommand.Settings>
 		var activeCells = LifeFileHandler.Parse(filePath);
 
 		// Print life file content to console
-		Console.WriteLine($"Parsed {activeCells.Count} alive cell(s):");
-		LifeFileHandler.PrintCoordinates(activeCells);
-
-		Console.WriteLine("\n");
-		Console.WriteLine($"Simulation Steps: {steps}");
 		var currState = new BoardState(activeCells);
 		var nextState = GOL_Simulator.Simulate(steps, currState);
-		
-		Console.WriteLine($"Simulation Output: ");
-		LifeFileHandler.PrintCoordinates(nextState.ActiveCells);
 
 		// if output defined, save to file
 		if (!string.IsNullOrEmpty(settings.OutputFilePath)) {
-			LifeFileHandler.Save(settings.OutputFilePath, nextState.ActiveCells);
+			LifeFileHandler.Save(settings.OutputFilePath, nextState.ToMergedChunks());
 		}
 		return 0;
 	}
