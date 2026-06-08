@@ -1,0 +1,28 @@
+## Build results
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Bb]in/
+[Oo]bj/
+
+## User-specific files (IDEs and Editors)
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+## Visual Studio cache and configurations
+.vs/
+
+## Visual Studio Code
+.vscode/
+
+## Rider / IntelliJ
+.idea/
+
+## Crash dumps and logs
+*.log
+*.crash
+
+publish/
