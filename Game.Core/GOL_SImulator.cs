@@ -10,12 +10,10 @@ public class Global {
 
 
 public struct BoardState {
-	// Indexed Chunk
-	// - RealChunks:   cells that actually live in the chunk (the source of truth).
-	// - LookupChunks: real cells PLUS halo (ghost) copies of edge cells from
-	//   neighbouring chunks, used only as read-only context for neighbour counting.
+	// Indexed Chunk: cells that actually live in each chunk (the source of truth).
+	// No halo/ghost duplication is stored — the simulator reads a 1-cell border
+	// from neighbouring chunks on demand (see GOL_Simulator).
 	public Dictionary<Coordinate, HashSet<Coordinate>> RealChunks = [];
-	public Dictionary<Coordinate, HashSet<Coordinate>> LookupChunks = [];
 
 	public BoardState() {}
 
@@ -26,39 +24,22 @@ public struct BoardState {
 
 
 	public static Coordinate ChunkKeyOf(Coordinate c) {
-		var chunk_x = (int)Math.Floor((double)c.x / Global.CHUNK_SIZE) * Global.CHUNK_SIZE;
-		var chunk_y = (int)Math.Floor((double)c.y / Global.CHUNK_SIZE) * Global.CHUNK_SIZE;
-		return (chunk_x, chunk_y);
+		return (FloorChunk(c.x), FloorChunk(c.y));
+	}
+
+	// Exact integer floor to a multiple of CHUNK_SIZE. Avoids double precision
+	// loss and int truncation that break near long.MinValue / long.MaxValue.
+	static long FloorChunk(long v) {
+		long size = Global.CHUNK_SIZE;
+		long mod = v % size;
+		if (mod < 0) mod += size;   // C# % is sign-of-dividend; make it floor-mod
+		return v - mod;
 	}
 
 
 	public void AssignToChunks(IEnumerable<Coordinate> activeCells) {
 		foreach(var c in activeCells) {
-			var (chunk_x, chunk_y) = ChunkKeyOf(c);
-			var chunk_key = (chunk_x, chunk_y);
-
-			// Real resident of this chunk (also visible in LookupChunks).
-			AddToChunk(RealChunks, chunk_key, c);
-			AddToChunk(LookupChunks, chunk_key, c);
-
-			// Halo: a live cell on a chunk edge is duplicated as a GHOST into the
-			// adjacent chunk(s) so each chunk can count cross-boundary neighbours.
-			// Ghosts go into ActiveChunks only (read-only context), never RealChunks.
-			// chunk_x / chunk_y are absolute pixel origins of this chunk.
-			bool onWest  = c.x == chunk_x;
-			bool onEast  = c.x == chunk_x + Global.CHUNK_SIZE - 1;
-			bool onSouth = c.y == chunk_y;
-			bool onNorth = c.y == chunk_y + Global.CHUNK_SIZE - 1;
-
-			// 8 neighbouring chunks: orthogonals + the 4 diagonals (corners).
-			if (onWest)            AddToChunk(LookupChunks, (chunk_x - Global.CHUNK_SIZE, chunk_y), c);
-			if (onEast)            AddToChunk(LookupChunks, (chunk_x + Global.CHUNK_SIZE, chunk_y), c);
-			if (onSouth)           AddToChunk(LookupChunks, (chunk_x, chunk_y - Global.CHUNK_SIZE), c);
-			if (onNorth)           AddToChunk(LookupChunks, (chunk_x, chunk_y + Global.CHUNK_SIZE), c);
-			if (onWest && onSouth) AddToChunk(LookupChunks, (chunk_x - Global.CHUNK_SIZE, chunk_y - Global.CHUNK_SIZE), c);
-			if (onWest && onNorth) AddToChunk(LookupChunks, (chunk_x - Global.CHUNK_SIZE, chunk_y + Global.CHUNK_SIZE), c);
-			if (onEast && onSouth) AddToChunk(LookupChunks, (chunk_x + Global.CHUNK_SIZE, chunk_y - Global.CHUNK_SIZE), c);
-			if (onEast && onNorth) AddToChunk(LookupChunks, (chunk_x + Global.CHUNK_SIZE, chunk_y + Global.CHUNK_SIZE), c);
+			AddToChunk(RealChunks, ChunkKeyOf(c), c);
 		}
 	}
 
@@ -72,15 +53,12 @@ public struct BoardState {
 	}
 
 
-	// Deep copy: clones the dictionaries AND each HashSet so the new
+	// Deep copy: clones the dictionary AND each HashSet so the new
 	// BoardState shares no mutable state with the original.
 	public BoardState(BoardState other) {
 		ArgumentNullException.ThrowIfNull(other.RealChunks);
 		foreach (var chunk in other.RealChunks) {
 			RealChunks[chunk.Key] = [..chunk.Value];
-		}
-		foreach (var chunk in other.LookupChunks) {
-			LookupChunks[chunk.Key] = [..chunk.Value];
 		}
 	}
 
@@ -153,14 +131,12 @@ public class GOL_Simulator
 			// and never carry over last generation's cells.
 			var nextState = new BoardState();
 
-			// Iterate every chunk that has real cells OR halo ghosts (LookupChunks
-			// holds both). A chunk with no real residents but live neighbours in
-			// adjacent chunks must still be visited so a birth can occur in it.
-			foreach (var chunk in currState.LookupChunks) {
-				if (chunk.Value.Count == 0) continue;
-
-				var realCells = currState.RealChunks.GetValueOrDefault(chunk.Key, []);
-				var survivors = SimulateOneStep(chunk.Key, realCells, chunk.Value);
+			// Candidate chunks = chunks with real cells PLUS their 8 neighbours.
+			// An empty chunk adjacent to live cells can still receive a birth, so
+			// it must be visited even though it has no residents of its own.
+			foreach (var chunkKey in CandidateChunks(currState)) {
+				var realCells = currState.RealChunks.GetValueOrDefault(chunkKey, []);
+				var survivors = SimulateChunk(currState, chunkKey, realCells);
 
 				// skip
 				if (survivors.Count <= 0) continue;
@@ -176,97 +152,128 @@ public class GOL_Simulator
 	}
 
 
-	// Simulates a single chunk.
-	// - chunkKey:   home chunk origin; births are only emitted for this chunk.
-	// - realCells:  cells that actually live here (iterated + survival-checked).
-	// - lookupCells: real cells PLUS halo ghosts, used only to count live neighbours.
-	static HashSet<Coordinate> SimulateOneStep(Coordinate chunkKey, HashSet<Coordinate> realCells, HashSet<Coordinate> lookupCells) {
-		HashSet<Coordinate> nextActiveCells = [];
+	// Set of chunk keys to simulate this step: every chunk holding real cells,
+	// plus each of their 8 neighbouring chunks (where a birth could land).
+	// Neighbour keys that would overflow the int64 chunk grid are skipped.
+	static HashSet<Coordinate> CandidateChunks(BoardState state) {
+		int S = Global.CHUNK_SIZE;
+		var result = new HashSet<Coordinate>();
 
-		// dictionary of dead cells neigbouring living cells
-		var deadCells_liveNeighbourCount = new Dictionary<Coordinate, int>();
+		foreach (var kv in state.RealChunks) {
+			if (kv.Value.Count == 0) continue;
+			var (cx, cy) = kv.Key;
 
-		// Pass 1: count neighbours around EVERY live cell in the lookup set
-		// (real + halo ghosts). This both survival-checks real cells and tallies
-		// dead-neighbour counts so births can be discovered even in a chunk that
-		// has no real residents (only halo ghosts from neighbouring chunks).
-		foreach(var c in lookupCells) {
-			var liveNeigbourCount = CountLiveNeighbour(
-				lookupCells,
-				c,
-				deadCells_liveNeighbourCount
-			);
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dy = -1; dy <= 1; dy++) {
+					// guard against int64 overflow at the grid extremes.
+					if (dx < 0 && cx < long.MinValue + S) continue;
+					if (dx > 0 && cx > long.MaxValue - S) continue;
+					if (dy < 0 && cy < long.MinValue + S) continue;
+					if (dy > 0 && cy > long.MaxValue - S) continue;
 
-			// Only REAL cells of this chunk are candidates to survive here;
-			// ghosts survive (or not) in their own home chunk.
-			if (!realCells.Contains(c)) continue;
-
-			// check survival
-			var isNextAlive = liveNeigbourCount switch
-			{
-				// rule 1: underpopulation, live neighbours < 2, die
-				< 2 => false,
-
-				// rule 2: live neighbours count 2 - 3, alive
-				(>= 2) and (<= 3) => true,
-
-				// rule 3: overpopulation, live neigbours > 3, die
-				> 3 => false,
-			};
-
-			// Asign to next gen
-			if (isNextAlive) nextActiveCells.Add(c);
-		}
-
-		// check dead cells
-		// rule 4: exactly 3 live neighbours, alive.
-		// Only birth cells whose home chunk is THIS chunk, so a boundary birth
-		// is emitted exactly once (by its owning chunk), not duplicated.
-		foreach(var kv in deadCells_liveNeighbourCount) {
-			if (kv.Value == 3 && BoardState.ChunkKeyOf(kv.Key) == chunkKey) {
-				nextActiveCells.Add(kv.Key);
+					result.Add((cx + dx * S, cy + dy * S));
+				}
 			}
 		}
 
-		return nextActiveCells;
+		return result;
 	}
 
 
+	// Simulates a single chunk using a per-chunk neighbour tally.
+	//
+	// The tally is built by scattering +1 into all 8 neighbours of every live
+	// cell that can influence this chunk: the chunk's own residents, plus a
+	// 1-cell-thick HALO read on demand from the 8 neighbouring chunks. The halo
+	// is read, never stored, so there is no whole-chunk duplication.
+	//
+	// Every birth this chunk produces is owned by THIS chunk (the home chunk of
+	// the new cell), so each boundary birth is emitted exactly once across the
+	// whole board, even though neighbouring chunks also see the same live cells.
+	static HashSet<Coordinate> SimulateChunk(BoardState state, Coordinate chunkKey, HashSet<Coordinate> realCells) {
+		var (cx, cy) = chunkKey;
+		long minX = cx;
+		long maxX = cx + Global.CHUNK_SIZE - 1;
+		long minY = cy;
+		long maxY = cy + Global.CHUNK_SIZE - 1;
 
-	static int CountLiveNeighbour(
-		HashSet<Coordinate> activeCells, 
-		Coordinate pos,
-		Dictionary<Coordinate, int> deadCells_liveNeighbourCount
-	) {
-		var count = 0;
+		// Live cells that can affect this chunk = own residents + a 1-cell border
+		// of each of the 8 neighbouring chunks facing us. Only cells within 1 of
+		// this chunk's bounds matter, so we read just that border.
+		var influencers = new HashSet<Coordinate>(realCells);
+		CollectHalo(state, chunkKey, minX, maxX, minY, maxY, influencers);
 
-		for (int dx = -1; dx <= 1; dx++) {
-			for (int dy = -1; dy <= 1; dy++) {
-				// skip current cell
-				if (dx == 0 && dy == 00) continue;
+		// Tally: for each influencing live cell, +1 to its 8 neighbours.
+		// byte is enough (a cell has at most 8 live neighbours).
+		var tally = new Dictionary<Coordinate, byte>();
+		foreach (var (x, y) in influencers) {
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dy = -1; dy <= 1; dy++) {
+					if (dx == 0 && dy == 0) continue;
 
-				// check 64 signed integer bound, skip count if wall
-				// x bound
-				if (dx > 0 && pos.x > long.MaxValue - dx) continue;
-				if (dx < 0 && pos.x < long.MinValue - dx) continue;
-				
-				// y bound
-				if (dy > 0 && pos.y > long.MaxValue - dy) continue;
-				if (dy < 0 && pos.y < long.MinValue - dy) continue;
+					// signed-64 wall: skip neighbours that would overflow.
+					if (dx > 0 && x > long.MaxValue - dx) continue;
+					if (dx < 0 && x < long.MinValue - dx) continue;
+					if (dy > 0 && y > long.MaxValue - dy) continue;
+					if (dy < 0 && y < long.MinValue - dy) continue;
 
-				// check if neigbour alive
-				var inspectedPos = (pos.x + dx, pos.y + dy);
-				if (activeCells.Contains(inspectedPos)) {
-					count++;
-				}
-				else {
-					// also track dead neighbour, living cells counts
-					// accumulate same value
-					deadCells_liveNeighbourCount[inspectedPos] = deadCells_liveNeighbourCount.GetValueOrDefault(inspectedPos, 0) + 1; 
+					var n = (x + dx, y + dy);
+					tally[n] = (byte)(tally.GetValueOrDefault(n) + 1);
 				}
 			}
 		}
 
-		return count;
+		// Apply rules, but only for cells OWNED by this chunk (so each cell is
+		// decided exactly once, by its home chunk).
+		var next = new HashSet<Coordinate>();
+		foreach (var (cell, n) in tally) {
+			if (cell.x < minX || cell.x > maxX || cell.y < minY || cell.y > maxY)
+				continue;
+
+			// n == 3            -> birth or survival
+			// n == 2 && alive   -> survival
+			if (n == 3 || (n == 2 && realCells.Contains(cell)))
+				next.Add(cell);
+		}
+
+		return next;
+	}
+
+
+	// Adds the live cells of the 8 neighbouring chunks that lie within 1 cell of
+	// this chunk's bounds (its halo) into `into`. Reads RealChunks only.
+	static void CollectHalo(BoardState state, Coordinate chunkKey, long minX, long maxX, long minY, long maxY, HashSet<Coordinate> into) {
+		int S = Global.CHUNK_SIZE;
+		var (cx, cy) = chunkKey;
+
+		// Halo bounds = chunk bounds expanded by 1, clamped to avoid overflow.
+		long haloMinX = minX == long.MinValue ? minX : minX - 1;
+		long haloMaxX = maxX == long.MaxValue ? maxX : maxX + 1;
+		long haloMinY = minY == long.MinValue ? minY : minY - 1;
+		long haloMaxY = maxY == long.MaxValue ? maxY : maxY + 1;
+
+		// 8 neighbouring chunk keys.
+		ReadOnlySpan<(int dx, int dy)> dirs =
+		[
+			(-1, 0), (1, 0), (0, -1), (0, 1),
+			(-1, -1), (-1, 1), (1, -1), (1, 1),
+		];
+
+		foreach (var (dx, dy) in dirs) {
+			// Skip neighbour keys that would overflow the int64 chunk grid.
+			if (dx < 0 && cx < long.MinValue + S) continue;
+			if (dx > 0 && cx > long.MaxValue - S) continue;
+			if (dy < 0 && cy < long.MinValue + S) continue;
+			if (dy > 0 && cy > long.MaxValue - S) continue;
+
+			var nbrKey = (cx + dx * S, cy + dy * S);
+			if (!state.RealChunks.TryGetValue(nbrKey, out var cells)) continue;
+
+			foreach (var c in cells) {
+				// Keep only cells adjacent to this chunk (within the 1-cell halo).
+				if (c.x >= haloMinX && c.x <= haloMaxX && c.y >= haloMinY && c.y <= haloMaxY)
+					into.Add(c);
+			}
+		}
 	}
 }
